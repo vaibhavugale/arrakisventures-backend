@@ -433,10 +433,7 @@ class ProductService:
 
     @staticmethod
     def _ensure_can_manage(product: Product, current_user: User) -> None:
-        if (
-            current_user.role != UserRole.SUPER_ADMIN
-            and product.seller_id != current_user.id
-        ):
+        if product.seller_id != current_user.id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You do not have permission to modify this product.",

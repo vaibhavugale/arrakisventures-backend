@@ -1,4 +1,4 @@
-# Akkai Ventures — Marketplace & Bidding Backend
+# Arrakis Ventures — Marketplace & Bidding Backend
 
 FastAPI + PostgreSQL (`pgvector`) backend for a fixed-price & live-auction marketplace with AI-powered natural-language search, semantic recommendations, background embedding ingestion, cart, mocked checkout, and real-time bidding.
 
@@ -27,7 +27,7 @@ cp .env.example .env
 
 Key variables in `.env`:
 ```env
-DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/akkai_marketplace
+DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/arrakis_marketplace
 JWT_SECRET_KEY=change-me-in-production
 
 # AI Provider: "gemini" (default) (local)
@@ -52,7 +52,20 @@ GEMINI_EMBEDDING_MODEL=models/gemini-embedding-001
 uv run alembic upgrade head
 ```
 
-### 3.2 Seed Products, Users & Embeddings
+### 3.2 Seed Users (1 Super Admin, 2 Buyers, 2 Sellers)
+```bash
+uv run python -m scripts.seed_users
+```
+
+| Role | Email | Password |
+| :--- | :--- | :--- |
+| `SUPER_ADMIN` | `superadmin@arrakisventures.com` | `SuperAdmin@123` |
+| `BUYER` | `buyer1@arrakisventures.com` | `Buyer@123` |
+| `BUYER` | `buyer2@arrakisventures.com` | `Buyer@123` |
+| `SELLER` | `seller1@arrakisventures.com` | `Seller@123` |
+| `SELLER` | `seller2@arrakisventures.com` | `Seller@123` |
+
+### 3.3 Seed Products, Categories & Embeddings
 Injects 32 realistic products across 5 categories (`FIXED_PRICE`, `AUCTION`, `AUCTION_WITH_BUY_NOW`), test users, `ingestion_jobs`, and `product_embeddings`:
 ```bash
 uv run python -m scripts.seed_products

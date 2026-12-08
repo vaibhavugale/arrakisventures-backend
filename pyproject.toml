@@ -1,5 +1,5 @@
 [project]
-name = "akkai-marketplace-backend"
+name = "arrakis-ventures-backend"
 version = "0.1.0"
 description = "Catalogue + Bidding Marketplace backend foundation with FastAPI, SQLModel, PostgreSQL, and pgvector"
 readme = "README.md"
