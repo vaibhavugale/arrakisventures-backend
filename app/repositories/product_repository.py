@@ -98,22 +98,9 @@ class ProductRepository:
             if status is not None and status != ProductStatus.ACTIVE:
                 conditions.append(Product.status == status)
         else:
-            if status is None:
-                conditions.append(
-                    or_(
-                        Product.status == ProductStatus.ACTIVE,
-                        Product.seller_id == current_user.id,
-                    )
-                )
-            elif status == ProductStatus.ACTIVE:
-                conditions.append(Product.status == ProductStatus.ACTIVE)
-            else:
-                conditions.append(
-                    and_(
-                        Product.status == status,
-                        Product.seller_id == current_user.id,
-                    )
-                )
+            conditions.append(Product.seller_id == current_user.id)
+            if status is not None:
+                conditions.append(Product.status == status)
 
         if search:
             pattern = f"%{_escape_ilike(search.strip())}%"
