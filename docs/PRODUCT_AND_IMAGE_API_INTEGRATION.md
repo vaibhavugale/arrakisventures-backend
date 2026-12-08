@@ -8,14 +8,15 @@ Base URL: `http://localhost:8000/api/v1` (Swagger UI at `/docs`).
 
 ---
 
-## 1. Recommended Frontend Creation Flow
+## 1. Recommended Frontend Creation Flow (Upload First → Attach `image_ids`)
 
 1. **Fetch categories** (`GET /api/v1/categories`) to populate the `category_id` select dropdown.
-2. **Create the product** (`POST /api/v1/products`) with `images: []` → returns the created `DRAFT` product and its `id`.
-3. **Upload each selected image file** (`POST /api/v1/products/{product_id}/images`) using `multipart/form-data` → uploads to Cloudinary and creates the `product_images` row.
+2. **Upload images as the user selects files** (`POST /api/v1/product-images/upload`) using `multipart/form-data` → uploads to Cloudinary and returns each `product_image` object with its `id` (`product_id: null`).
+   - If the user removes a preview before submitting, delete it via `DELETE /api/v1/product-images/{image_id}`.
+3. **Create the product** (`POST /api/v1/products`) passing `image_ids: [id1, id2, ...]` → attaches those uploaded `product_images` rows to the newly created `DRAFT` product in a single transaction.
 4. **Publish when ready** (`PUT /api/v1/products/{product_id}`) with `{"status": "ACTIVE"}` (or keep it in `DRAFT`).
 
-*(If you already have image URLs, you can also pass them directly inside `images` on `POST /api/v1/products`.)*
+*(On edit, `PUT /api/v1/products/{product_id}` also accepts `image_ids: [...]` to keep existing IDs, attach newly uploaded IDs, and remove omitted IDs.)*
 
 ---
 
@@ -66,9 +67,9 @@ Base URL: `http://localhost:8000/api/v1` (Swagger UI at `/docs`).
 
 | `listing_type` | Required Fields (`> 0`) | Optional Fields (`> 0`) | Must Be Omitted / `null` |
 |---|---|---|---|
-| `FIXED_PRICE` | `price` | — | `starting_price`, `reserve_price`, `buy_now_price`, `min_bid_increment` |
-| `AUCTION` | `starting_price`, `min_bid_increment` | `reserve_price` (`>= starting_price`) | `price`, `buy_now_price` |
-| `AUCTION_WITH_BUY_NOW` | `starting_price`, `buy_now_price` (`> starting_price`), `min_bid_increment` | `reserve_price` (`>= starting_price` and `<= buy_now_price`) | `price` |
+| `FIXED_PRICE` | `price` | — | `starting_price`, `buy_now_price`, `min_bid_increment` |
+| `AUCTION` | `starting_price`, `min_bid_increment` | — | `price`, `buy_now_price` |
+| `AUCTION_WITH_BUY_NOW` | `starting_price`, `buy_now_price` (`> starting_price`), `min_bid_increment` | — | `price` |
 
 Other validation rules:
 - `title`: non-empty, max `200` chars.
@@ -101,7 +102,10 @@ Other validation rules:
     "storage": "512GB",
     "color": "Titanium Black"
   },
-  "images": []
+  "image_ids": [
+    "22222222-2222-2222-2222-222222222222",
+    "33333333-3333-3333-3333-333333333333"
+  ]
 }
 ```
 
@@ -113,7 +117,6 @@ Other validation rules:
   "category_id": "11111111-1111-1111-1111-111111111111",
   "listing_type": "AUCTION_WITH_BUY_NOW",
   "starting_price": "250.00",
-  "reserve_price": "400.00",
   "buy_now_price": "650.00",
   "min_bid_increment": "15.00",
   "stock": 1,
@@ -136,7 +139,6 @@ Other validation rules:
   "listing_type": "FIXED_PRICE",
   "price": "100000.00",
   "starting_price": null,
-  "reserve_price": null,
   "buy_now_price": null,
   "min_bid_increment": null,
   "stock": 5,
@@ -246,9 +248,12 @@ Other validation rules:
 
 ## 4. Product Image Endpoints (Cloudinary)
 
-All image endpoints are scoped under `/api/v1/products/{product_id}/images`.
+### 4.0 Standalone Image Upload & Delete (Before Creating Product)
 
-### 4.1 Upload Image File (`POST`)
+- **Upload:** `POST /api/v1/product-images/upload` (`multipart/form-data`: `file`, `display_order`, `is_primary`) → returns `ProductImage` with `id` and `product_id: null`.
+- **Delete staged/owned image:** `DELETE /api/v1/product-images/{image_id}` → deletes from DB and Cloudinary.
+
+### 4.1 Upload Image Directly to Existing Product (`POST`)
 
 `POST /api/v1/products/{product_id}/images`
 
@@ -332,7 +337,6 @@ export interface Product {
   listing_type: ListingType;
   price: string | null;
   starting_price: string | null;
-  reserve_price: string | null;
   buy_now_price: string | null;
   min_bid_increment: string | null;
   stock: number;
@@ -353,18 +357,42 @@ export interface CreateProductPayload {
   listing_type: ListingType;
   price?: string | number | null;
   starting_price?: string | number | null;
-  reserve_price?: string | number | null;
   buy_now_price?: string | number | null;
   min_bid_increment?: string | number | null;
   stock: number;
   specifications?: Record<string, unknown>;
+  image_ids?: string[];
+}
+
+export async function uploadStagedProductImage(
+  file: File,
+  options: { displayOrder?: number; isPrimary?: boolean } = {},
+): Promise<ProductImage> {
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("display_order", String(options.displayOrder ?? 0));
+  formData.append("is_primary", String(options.isPrimary ?? false));
+
+  const res = await apiFetch("/product-images/upload", {
+    method: "POST",
+    body: formData,
+  });
+  if (!res.ok) throw await res.json();
+  return res.json();
+}
+
+export async function deleteStagedProductImage(imageId: string): Promise<void> {
+  const res = await apiFetch(`/product-images/${imageId}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw await res.json();
 }
 
 export async function createProduct(payload: CreateProductPayload): Promise<Product> {
   const res = await apiFetch("/products", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...payload, images: [] }),
+    body: JSON.stringify(payload),
   });
   if (!res.ok) throw await res.json();
   return res.json();

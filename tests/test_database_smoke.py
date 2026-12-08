@@ -66,7 +66,6 @@ async def test_product_and_embeddings_smoke_test() -> None:
                 description="Tactile switches with anodized aluminum chassis.",
                 listing_type=ListingType.AUCTION_WITH_BUY_NOW,
                 starting_price=Decimal("100.00"),
-                reserve_price=Decimal("150.00"),
                 buy_now_price=Decimal("250.00"),
                 min_bid_increment=Decimal("10.00"),
                 stock=1,

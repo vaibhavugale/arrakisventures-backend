@@ -73,6 +73,12 @@ async def list_products(
         default=None,
         description="Filter by category UUID",
     ),
+    category_slug: str | None = Query(
+        default=None,
+        min_length=1,
+        max_length=120,
+        description="Filter by category slug",
+    ),
     listing_type: ListingType | None = Query(
         default=None,
         description="Filter by listing type",
@@ -84,7 +90,7 @@ async def list_products(
     ),
     sort_by: ProductSortBy = Query(
         default=ProductSortBy.NEWEST,
-        description="Sort order: newest, price_asc, or price_desc",
+        description="Sort order: newest, price, price_asc, price_desc, or ending_soon",
     ),
     session: AsyncSession = Depends(get_session),
     current_user: User | None = Depends(get_optional_current_user),
@@ -98,6 +104,7 @@ async def list_products(
         page_size=page_size,
         search=search,
         category_id=category_id,
+        category_slug=category_slug,
         listing_type=listing_type,
         product_status=product_status,
         sort_by=sort_by,

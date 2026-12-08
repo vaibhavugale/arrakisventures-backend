@@ -41,7 +41,6 @@ class Product(SQLModel, table=True):
         CheckConstraint(
             "(price IS NULL OR price > 0) "
             "AND (starting_price IS NULL OR starting_price > 0) "
-            "AND (reserve_price IS NULL OR reserve_price > 0) "
             "AND (buy_now_price IS NULL OR buy_now_price > 0) "
             "AND (min_bid_increment IS NULL OR min_bid_increment > 0)",
             name="ck_products_prices_positive",
@@ -51,7 +50,6 @@ class Product(SQLModel, table=True):
             "listing_type = 'FIXED_PRICE' "
             "AND price IS NOT NULL "
             "AND starting_price IS NULL "
-            "AND reserve_price IS NULL "
             "AND buy_now_price IS NULL "
             "AND min_bid_increment IS NULL"
             ") OR ("
@@ -68,9 +66,7 @@ class Product(SQLModel, table=True):
             name="ck_products_listing_type_pricing",
         ),
         CheckConstraint(
-            "(reserve_price IS NULL OR starting_price IS NULL OR reserve_price >= starting_price) "
-            "AND (buy_now_price IS NULL OR starting_price IS NULL OR buy_now_price > starting_price) "
-            "AND (buy_now_price IS NULL OR reserve_price IS NULL OR buy_now_price >= reserve_price)",
+            "(buy_now_price IS NULL OR starting_price IS NULL OR buy_now_price > starting_price)",
             name="ck_products_auction_price_relationships",
         ),
         CheckConstraint(
@@ -135,10 +131,6 @@ class Product(SQLModel, table=True):
         sa_column=Column(Numeric(12, 2), nullable=True),
     )
     starting_price: Decimal | None = Field(
-        default=None,
-        sa_column=Column(Numeric(12, 2), nullable=True),
-    )
-    reserve_price: Decimal | None = Field(
         default=None,
         sa_column=Column(Numeric(12, 2), nullable=True),
     )

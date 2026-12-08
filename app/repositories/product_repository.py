@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import selectinload
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -55,14 +55,18 @@ class ProductRepository:
         session: AsyncSession,
         product: Product,
         images: list[ProductImage],
+        attached_images: list[ProductImage] | None = None,
     ) -> Product:
-        """Persist a new product and its images within a single transaction."""
+        """Persist a new product and create or attach its images within a transaction."""
         try:
             session.add(product)
             await session.flush()
             for image in images:
                 image.product_id = product.id
                 session.add(image)
+            for staged_image in attached_images or []:
+                staged_image.product_id = product.id
+                session.add(staged_image)
             await session.commit()
         except Exception:
             await session.rollback()
@@ -80,6 +84,7 @@ class ProductRepository:
         page_size: int,
         search: str | None,
         category_id: uuid.UUID | None,
+        category_slug: str | None = None,
         listing_type: ListingType | None,
         status: ProductStatus | None,
         sort_by: ProductSortBy,
@@ -125,20 +130,40 @@ class ProductRepository:
         if listing_type is not None:
             conditions.append(Product.listing_type == listing_type)
 
-        count_stmt = select(func.count(Product.id)).where(*conditions)  # type: ignore[arg-type]
+        count_stmt = select(func.count(Product.id))
+        items_stmt = select(Product)
+
+        if category_slug:
+            normalized_slug = category_slug.strip().lower()
+            count_stmt = count_stmt.join(Category, Product.category_id == Category.id)
+            items_stmt = items_stmt.join(Category, Product.category_id == Category.id)
+            conditions.append(func.lower(Category.slug) == normalized_slug)
+
+        count_stmt = count_stmt.where(*conditions)  # type: ignore[arg-type]
         total = int((await session.exec(count_stmt)).one())
 
         effective_price = func.coalesce(Product.price, Product.starting_price)
-        if sort_by == ProductSortBy.PRICE_ASC:
+        if sort_by in (ProductSortBy.PRICE, ProductSortBy.PRICE_ASC):
             order_clauses = (effective_price.asc(), Product.created_at.desc())
         elif sort_by == ProductSortBy.PRICE_DESC:
             order_clauses = (effective_price.desc(), Product.created_at.desc())
+        elif sort_by == ProductSortBy.ENDING_SOON:
+            is_auction_rank = case(
+                (
+                    Product.listing_type.in_(  # type: ignore[attr-defined]
+                        [ListingType.AUCTION, ListingType.AUCTION_WITH_BUY_NOW]
+                    ),
+                    0,
+                ),
+                else_=1,
+            )
+            order_clauses = (is_auction_rank.asc(), Product.created_at.asc(), Product.id.asc())
         else:
             order_clauses = (Product.created_at.desc(), Product.id.desc())
 
         offset = (page - 1) * page_size
         items_stmt = (
-            select(Product)
+            items_stmt
             .where(*conditions)  # type: ignore[arg-type]
             .options(selectinload(Product.images))
             .execution_options(populate_existing=True)
@@ -154,6 +179,7 @@ class ProductRepository:
         session: AsyncSession,
         product: Product,
         images_payload: list[ProductImageUpdate] | None,
+        attached_images: list[ProductImage] | None = None,
     ) -> Product:
         """Persist product field updates and optionally synchronize product images."""
         try:
@@ -161,6 +187,8 @@ class ProductRepository:
             session.add(product)
             if images_payload is not None:
                 await self._sync_product_images(session, product, images_payload)
+            elif attached_images is not None:
+                await self._sync_attached_image_ids(session, product, attached_images)
             await session.commit()
         except Exception:
             await session.rollback()
@@ -169,6 +197,21 @@ class ProductRepository:
         updated = await self.get_product_by_id(session, product.id)
         assert updated is not None
         return updated
+
+    async def _sync_attached_image_ids(
+        self,
+        session: AsyncSession,
+        product: Product,
+        attached_images: list[ProductImage],
+    ) -> None:
+        keep_ids = {img.id for img in attached_images}
+        product.images = [img for img in product.images if img.id in keep_ids]
+        await session.flush()
+
+        for img in attached_images:
+            if img.product_id is None:
+                img.product_id = product.id
+                product.images.append(img)
 
     async def _sync_product_images(
         self,

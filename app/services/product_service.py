@@ -13,6 +13,7 @@ from app.enums.marketplace import (
 from app.models.product import Product
 from app.models.product_image import ProductImage
 from app.models.user import User
+from app.repositories.product_image_repository import ProductImageRepository
 from app.repositories.product_repository import ProductRepository
 from app.schemas.product import (
     ProductCreate,
@@ -27,7 +28,6 @@ from app.schemas.product import (
 PRICING_FIELDS = (
     "price",
     "starting_price",
-    "reserve_price",
     "buy_now_price",
     "min_bid_increment",
 )
@@ -36,8 +36,13 @@ PRICING_FIELDS = (
 class ProductService:
     """Business logic and authorization layer for Product CRUD operations."""
 
-    def __init__(self, repository: ProductRepository | None = None) -> None:
+    def __init__(
+        self,
+        repository: ProductRepository | None = None,
+        image_repository: ProductImageRepository | None = None,
+    ) -> None:
         self._repository = repository or ProductRepository()
+        self._image_repository = image_repository or ProductImageRepository()
 
     async def create_product(
         self,
@@ -61,7 +66,6 @@ class ProductService:
             listing_type=payload.listing_type,
             price=payload.price,
             starting_price=payload.starting_price,
-            reserve_price=payload.reserve_price,
             buy_now_price=payload.buy_now_price,
             min_bid_increment=payload.min_bid_increment,
             stock=payload.stock,
@@ -78,10 +82,16 @@ class ProductService:
             for img in payload.images
         ]
 
+        attached_images = await self._resolve_images_for_attachment(
+            session,
+            payload.image_ids,
+        )
+
         created = await self._repository.create_product_with_images(
             session,
             product,
             images,
+            attached_images=attached_images,
         )
         return ProductResponse.model_validate(created)
 
@@ -94,6 +104,7 @@ class ProductService:
         page_size: int,
         search: str | None,
         category_id: uuid.UUID | None,
+        category_slug: str | None = None,
         listing_type: ListingType | None,
         product_status: ProductStatus | None,
         sort_by: ProductSortBy,
@@ -105,6 +116,7 @@ class ProductService:
             page_size=page_size,
             search=search,
             category_id=category_id,
+            category_slug=category_slug,
             listing_type=listing_type,
             status=product_status,
             sort_by=sort_by,
@@ -207,7 +219,6 @@ class ProductService:
                 listing_type=effective_listing_type,
                 price=effective_pricing["price"],
                 starting_price=effective_pricing["starting_price"],
-                reserve_price=effective_pricing["reserve_price"],
                 buy_now_price=effective_pricing["buy_now_price"],
                 min_bid_increment=effective_pricing["min_bid_increment"],
             )
@@ -232,10 +243,19 @@ class ProductService:
         for field_name, value in effective_pricing.items():
             setattr(product, field_name, value)
 
+        attached_images: list[ProductImage] | None = None
+        if payload.image_ids is not None:
+            attached_images = await self._resolve_images_for_attachment(
+                session,
+                payload.image_ids,
+                target_product_id=product.id,
+            )
+
         updated = await self._repository.update_product_with_images(
             session,
             product,
             payload.images,
+            attached_images=attached_images,
         )
         return ProductResponse.model_validate(updated)
 
@@ -261,6 +281,45 @@ class ProductService:
             id=deleted.id,
             is_deleted=deleted.is_deleted,
         )
+
+    async def _resolve_images_for_attachment(
+        self,
+        session: AsyncSession,
+        image_ids: list[uuid.UUID],
+        *,
+        target_product_id: uuid.UUID | None = None,
+    ) -> list[ProductImage]:
+        if not image_ids:
+            return []
+
+        found = await self._image_repository.get_by_ids(session, image_ids)
+        by_id = {img.id: img for img in found}
+        missing = [str(image_id) for image_id in image_ids if image_id not in by_id]
+        if missing:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Unknown product_image ids: {', '.join(missing)}",
+            )
+
+        ordered: list[ProductImage] = []
+        primary_count = 0
+        for image_id in image_ids:
+            img = by_id[image_id]
+            if img.product_id is not None and img.product_id != target_product_id:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Product image {img.id} is already attached to another product.",
+                )
+            if img.is_primary:
+                primary_count += 1
+            ordered.append(img)
+
+        if primary_count > 1:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="At most one attached product image can be marked as primary.",
+            )
+        return ordered
 
     @staticmethod
     def _ensure_can_manage(product: Product, current_user: User) -> None:

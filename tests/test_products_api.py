@@ -188,12 +188,11 @@ async def test_create_product_success_and_auth_enforcement(
         },
         # AUCTION missing min_bid_increment
         {"listing_type": "AUCTION", "price": None, "starting_price": "50.00"},
-        # AUCTION reserve_price < starting_price
+        # AUCTION with price set (not allowed)
         {
             "listing_type": "AUCTION",
-            "price": None,
+            "price": "80.00",
             "starting_price": "100.00",
-            "reserve_price": "80.00",
             "min_bid_increment": "5.00",
         },
         # AUCTION_WITH_BUY_NOW buy_now_price <= starting_price
@@ -454,6 +453,34 @@ async def test_list_products_pagination_search_filtering_and_sorting(
     assert filtered.json()["total"] == 1
     assert filtered.json()["items"][0]["title"] == "Beta Vintage Camera"
 
+    # Filter by category_slug
+    by_slug = await client.get(
+        "/api/v1/products",
+        params={"category_slug": cat_c.slug},
+    )
+    assert by_slug.status_code == 200
+    assert by_slug.json()["total"] == 1
+    assert by_slug.json()["items"][0]["title"] == "Beta Vintage Camera"
+
+    # Sort by ending_soon prioritizes auction items before fixed-price items
+    ending_soon = await client.get(
+        "/api/v1/products",
+        params={"sort_by": "ending_soon"},
+        headers=buyer_headers,
+    )
+    assert ending_soon.status_code == 200
+    ending_titles = [item["title"] for item in ending_soon.json()["items"]]
+    assert ending_titles[0] == "Beta Vintage Camera"
+
+    # Sort by price (alias for price_asc)
+    by_price = await client.get(
+        "/api/v1/products",
+        params={"sort_by": "price"},
+        headers=buyer_headers,
+    )
+    assert by_price.status_code == 200
+    assert by_price.json()["items"][0]["title"] == "Alpha Mechanical Keyboard"
+
 
 @pytest.mark.asyncio
 async def test_update_product_success_images_and_immutable_fields(
@@ -536,7 +563,6 @@ async def test_update_product_success_images_and_immutable_fields(
             "category_id": str(cat_c.id),
             "listing_type": "AUCTION_WITH_BUY_NOW",
             "starting_price": "350.00",
-            "reserve_price": "450.00",
             "buy_now_price": "650.00",
             "min_bid_increment": "15.00",
             "stock": 1,

@@ -24,8 +24,10 @@ class ProductSortBy(str, Enum):
     """Supported sort orders for product listings."""
 
     NEWEST = "newest"
+    PRICE = "price"
     PRICE_ASC = "price_asc"
     PRICE_DESC = "price_desc"
+    ENDING_SOON = "ending_soon"
 
 
 def _strip_non_empty(value: str, field_name: str) -> str:
@@ -62,7 +64,6 @@ def validate_listing_pricing(
     listing_type: ListingType,
     price: Decimal | None,
     starting_price: Decimal | None,
-    reserve_price: Decimal | None,
     buy_now_price: Decimal | None,
     min_bid_increment: Decimal | None,
 ) -> None:
@@ -70,7 +71,6 @@ def validate_listing_pricing(
     monetary_fields = {
         "price": price,
         "starting_price": starting_price,
-        "reserve_price": reserve_price,
         "buy_now_price": buy_now_price,
         "min_bid_increment": min_bid_increment,
     }
@@ -83,7 +83,7 @@ def validate_listing_pricing(
             raise ValueError("price is required for FIXED_PRICE listings.")
         disallowed = [
             name
-            for name in ("starting_price", "reserve_price", "buy_now_price", "min_bid_increment")
+            for name in ("starting_price", "buy_now_price", "min_bid_increment")
             if monetary_fields[name] is not None
         ]
         if disallowed:
@@ -103,8 +103,6 @@ def validate_listing_pricing(
     if listing_type == ListingType.AUCTION:
         if buy_now_price is not None:
             raise ValueError("buy_now_price must not be set for AUCTION listings.")
-        if reserve_price is not None and reserve_price < starting_price:
-            raise ValueError("reserve_price must be greater than or equal to starting_price.")
         return
 
     if listing_type == ListingType.AUCTION_WITH_BUY_NOW:
@@ -112,15 +110,6 @@ def validate_listing_pricing(
             raise ValueError("buy_now_price is required for AUCTION_WITH_BUY_NOW listings.")
         if buy_now_price <= starting_price:
             raise ValueError("buy_now_price must be greater than starting_price.")
-        if reserve_price is not None:
-            if reserve_price < starting_price:
-                raise ValueError(
-                    "reserve_price must be greater than or equal to starting_price."
-                )
-            if buy_now_price < reserve_price:
-                raise ValueError(
-                    "buy_now_price must be greater than or equal to reserve_price."
-                )
 
 
 class ProductImageBase(BaseModel):
@@ -166,7 +155,7 @@ class ProductImageDeleteResponse(BaseModel):
 
     message: str
     id: uuid.UUID
-    product_id: uuid.UUID
+    product_id: uuid.UUID | None
 
 
 class ProductImageResponse(BaseModel):
@@ -175,7 +164,7 @@ class ProductImageResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
-    product_id: uuid.UUID
+    product_id: uuid.UUID | None
     image_url: str
     display_order: int
     is_primary: bool
@@ -193,12 +182,12 @@ class ProductCreate(BaseModel):
     listing_type: ListingType
     price: PositiveMoney | None = None
     starting_price: PositiveMoney | None = None
-    reserve_price: PositiveMoney | None = None
     buy_now_price: PositiveMoney | None = None
     min_bid_increment: PositiveMoney | None = None
     stock: int = Field(default=0, ge=0)
     specifications: dict[str, Any] = Field(default_factory=dict)
     images: list[ProductImageCreate] = Field(default_factory=list)
+    image_ids: list[uuid.UUID] = Field(default_factory=list)
 
     @field_validator("title")
     @classmethod
@@ -221,13 +210,21 @@ class ProductCreate(BaseModel):
         _validate_images_list(value)
         return value
 
+    @field_validator("image_ids")
+    @classmethod
+    def validate_image_ids(cls, value: list[uuid.UUID]) -> list[uuid.UUID]:
+        if len(value) != len(set(value)):
+            raise ValueError("Duplicate image_ids are not allowed.")
+        return value
+
     @model_validator(mode="after")
     def validate_pricing_rules(self) -> "ProductCreate":
+        if self.images and self.image_ids:
+            raise ValueError("Provide either images or image_ids, not both.")
         validate_listing_pricing(
             listing_type=self.listing_type,
             price=self.price,
             starting_price=self.starting_price,
-            reserve_price=self.reserve_price,
             buy_now_price=self.buy_now_price,
             min_bid_increment=self.min_bid_increment,
         )
@@ -245,13 +242,13 @@ class ProductUpdate(BaseModel):
     listing_type: ListingType | None = None
     price: PositiveMoney | None = None
     starting_price: PositiveMoney | None = None
-    reserve_price: PositiveMoney | None = None
     buy_now_price: PositiveMoney | None = None
     min_bid_increment: PositiveMoney | None = None
     stock: int | None = Field(default=None, ge=0)
     specifications: dict[str, Any] | None = None
     status: ProductStatus | None = None
     images: list[ProductImageUpdate] | None = None
+    image_ids: list[uuid.UUID] | None = None
 
     @field_validator("title")
     @classmethod
@@ -285,6 +282,15 @@ class ProductUpdate(BaseModel):
             _validate_images_list(value)
         return value
 
+    @field_validator("image_ids")
+    @classmethod
+    def validate_image_ids(
+        cls, value: list[uuid.UUID] | None
+    ) -> list[uuid.UUID] | None:
+        if value is not None and len(value) != len(set(value)):
+            raise ValueError("Duplicate image_ids are not allowed.")
+        return value
+
     @model_validator(mode="after")
     def validate_non_nullable_updates(self) -> "ProductUpdate":
         non_nullable_fields = (
@@ -296,10 +302,13 @@ class ProductUpdate(BaseModel):
             "specifications",
             "status",
             "images",
+            "image_ids",
         )
         for field_name in non_nullable_fields:
             if field_name in self.model_fields_set and getattr(self, field_name) is None:
                 raise ValueError(f"{field_name} cannot be null.")
+        if self.images is not None and self.image_ids is not None:
+            raise ValueError("Provide either images or image_ids, not both.")
         return self
 
 
@@ -316,7 +325,6 @@ class ProductResponse(BaseModel):
     listing_type: ListingType
     price: Decimal | None
     starting_price: Decimal | None
-    reserve_price: Decimal | None
     buy_now_price: Decimal | None
     min_bid_increment: Decimal | None
     stock: int
