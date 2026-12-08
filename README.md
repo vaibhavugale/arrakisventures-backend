@@ -1,106 +1,87 @@
-# Akkai Marketplace — Backend Foundation
+# Akkai Ventures — Marketplace & Bidding Backend
 
-Backend database and configuration foundation for a Catalogue + Bidding Marketplace with AI-powered product search and RAG, built with **FastAPI**, **SQLModel**, **PostgreSQL**, **SQLAlchemy (async)**, **Alembic**, **pgvector**, **Pydantic Settings**, and **uv**.
+FastAPI + PostgreSQL (`pgvector`) backend for a fixed-price & live-auction marketplace with AI-powered natural-language search, semantic recommendations, background embedding ingestion, cart, mocked checkout, and real-time bidding.
 
-## Project Structure
+---
 
-```text
-app/
-├── main.py                        # FastAPI application, lifespan, and API v1 router registration
-├── api/
-│   └── v1/
-│       ├── router.py              # API v1 router aggregator (/api/v1)
-│       └── endpoints/
-│           └── products.py        # Product CRUD HTTP endpoints
-├── core/
-│   ├── config.py                  # Pydantic Settings environment and JWT configuration
-│   ├── database.py                # Async SQLAlchemy engine, pool, session factory, and lifecycle helpers
-│   ├── dependencies.py            # Auth and role-based FastAPI dependencies
-│   └── security.py                # JWT access token creation and verification helpers
-├── enums/
-│   ├── __init__.py
-│   └── marketplace.py             # Domain enums (UserRole, ListingType, ProductStatus, etc.)
-├── models/
-│   ├── __init__.py                # Registers all models for SQLModel.metadata
-│   ├── base.py                    # Shared UTC timestamp helper
-│   ├── user.py                    # User model
-│   ├── category.py                # Category model
-│   ├── product.py                 # Product model with pricing/stock DB constraints
-│   ├── product_image.py           # ProductImage model with single-primary-image constraint
-│   ├── product_embedding.py       # ProductEmbedding model with pgvector column & HNSW index
-│   └── ingestion_job.py           # IngestionJob queue model for async worker processing
-├── repositories/
-│   ├── __init__.py
-│   └── product_repository.py      # Async SQLModel queries and transactional persistence
-├── schemas/
-│   ├── __init__.py
-│   └── product.py                 # Pydantic v2 request/response schemas and pricing validation
-└── services/
-    ├── __init__.py
-    └── product_service.py         # Product business logic and ownership/visibility rules
+## 1. Prerequisites
 
-alembic/
-├── env.py                         # Async Alembic environment bound to SQLModel.metadata
-├── script.py.mako                 # Migration template
-└── versions/                      # Database migration revisions
+- **Python 3.13+**
+- **[uv](https://docs.astral.sh/uv/)** (`brew install uv`)
+- **PostgreSQL 15+** with the **`pgvector`** extension enabled
 
-tests/
-├── test_database_smoke.py         # Database connectivity, constraint, and vector smoke tests
-└── test_products_api.py           # Product CRUD API, validation, auth, and visibility tests
+---
+
+## 2. Local Setup
+
+### 2.1 Install Dependencies
+```bash
+uv sync
 ```
 
-## Prerequisites
+### 2.2 Configure Environment Variables
+Copy `.env.example` to `.env` and fill in your values:
+```bash
+cp .env.example .env
+```
 
-- Python 3.12+
-- [uv](https://docs.astral.sh/uv/)
-- PostgreSQL 16+ with the `pgvector` extension available
+Key variables in `.env`:
+```env
+DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/akkai_marketplace
+JWT_SECRET_KEY=change-me-in-production
 
-## Setup Commands
+# AI Provider: "gemini" (default) (local)
+AI_PROVIDER=gemini
+GEMINI_API_KEY=your-gemini-api-key
+GEMINI_CHAT_MODEL=gemini-2.5-flash
+GEMINI_EMBEDDING_MODEL=models/gemini-embedding-001
 
-1. **Install dependencies with `uv`:**
+# If using local Ollama instead:
+# AI_PROVIDER=ollama
+# OLLAMA_BASE_URL=http://localhost:11434
+# OLLAMA_CHAT_MODEL=llama3.2
+# OLLAMA_EMBEDDING_MODEL=nomic-embed-text
+```
 
-   ```bash
-   uv sync
-   ```
+---
 
-2. **Create your `.env` file from `.env.example`:**
+## 3. Database Migration & Seed Data
 
-   ```bash
-   cp .env.example .env
-   ```
+### 3.1 Run Alembic Migrations
+```bash
+uv run alembic upgrade head
+```
 
-   Update `DATABASE_URL` and settings in `.env` as needed:
+### 3.2 Seed Products, Users & Embeddings
+Injects 32 realistic products across 5 categories (`FIXED_PRICE`, `AUCTION`, `AUCTION_WITH_BUY_NOW`), test users, `ingestion_jobs`, and `product_embeddings`:
+```bash
+uv run python -m scripts.seed_products
+```
 
-   - `APP_NAME`: Application title
-   - `DATABASE_URL`: Async PostgreSQL connection string (`postgresql+asyncpg://...`)
-   - `ENVIRONMENT`: `development`, `staging`, `production`, or `test`
-   - `DEBUG`: `true` or `false`
-   - `EMBEDDING_DIMENSIONS`: Vector dimension size (for example, `1536`)
-   - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`: Cloudinary credentials for `product_images` upload/delete
-   - `CLOUDINARY_UPLOAD_FOLDER`: Cloudinary folder prefix (default `marketplace/products`)
+---
 
-3. **Create the PostgreSQL database** (if it does not exist yet):
+## 4. Run the Server Locally
 
-   ```bash
-   createdb marketplace_db
-   ```
+```bash
+uv run uvicorn app.main:app --reload
+```
 
-4. **Apply Alembic migrations** (enables `pgvector` and creates all tables, constraints, and indexes):
+- **API Docs (Swagger):** `http://localhost:8000/docs`
+- **Health Check:** `GET http://localhost:8000/health`
+- **Background Worker:** Starts automatically inside FastAPI `lifespan` and polls `ingestion_jobs` every 5 seconds.
 
-   ```bash
-   uv run alembic upgrade head
-   ```
+---
 
-5. **Verify migrations and schema:**
+## 5. Run Automated Tests
 
-   ```bash
-   uv run alembic check
-   uv run pytest -v
-   ```
+```bash
+uv run pytest
+```
 
-6. **Run the FastAPI application:**
+Or run specific suites:
+```bash
+uv run pytest tests/test_database_smoke.py tests/test_cart_checkout_orders.py tests/test_embedding_worker.py tests/test_websocket_bids.py -v
+```
 
-   ```bash
-   uv run uvicorn app.main:app --host 0.0.0.0 --port 8000
-   ```
+---
 
