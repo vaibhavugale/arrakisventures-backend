@@ -97,6 +97,9 @@ class ProductRepository:
             conditions.append(Product.status == ProductStatus.ACTIVE)
             if status is not None and status != ProductStatus.ACTIVE:
                 conditions.append(Product.status == status)
+        elif current_user.role == UserRole.SUPER_ADMIN:
+            if status is not None:
+                conditions.append(Product.status == status)
         else:
             conditions.append(Product.seller_id == current_user.id)
             if status is not None:
