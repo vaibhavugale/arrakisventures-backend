@@ -1,17 +1,20 @@
 import asyncio
 from datetime import timedelta
+import hashlib
 import logging
 
-from sqlalchemy import update
+from sqlalchemy import delete, update
 from sqlalchemy.orm import selectinload
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.core.config import settings
 from app.core.database import async_session_factory
 from app.enums.marketplace import EmbeddingStatus, IngestionOperation, IngestionStatus
 from app.models.base import utc_now
 from app.models.ingestion_job import IngestionJob
 from app.models.product import Product
+from app.models.product_embedding import ProductEmbedding
 from app.services.ai_provider import AIProvider, get_ai_provider
 from app.services.embedding_service import build_product_embedding_text
 
@@ -105,6 +108,11 @@ async def process_embedding_batch(
 
             if operation == IngestionOperation.DELETE or product.is_deleted:
                 now = utc_now()
+                await session.exec(
+                    delete(ProductEmbedding).where(
+                        ProductEmbedding.product_id == product.id  # type: ignore[arg-type]
+                    )
+                )
                 product.embedding = None
                 product.embedding_status = EmbeddingStatus.COMPLETED
                 product.embedding_error = None
@@ -137,6 +145,29 @@ async def process_embedding_batch(
 
             now = utc_now()
             if vector is not None:
+                model_name = (
+                    settings.GEMINI_EMBEDDING_MODEL
+                    if settings.AI_PROVIDER == "gemini"
+                    else settings.OLLAMA_EMBEDDING_MODEL
+                )
+                content_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
+                await session.exec(
+                    delete(ProductEmbedding).where(
+                        ProductEmbedding.product_id == product.id,  # type: ignore[arg-type]
+                        ProductEmbedding.embedding_version == product.embedding_version,  # type: ignore[arg-type]
+                    )
+                )
+                session.add(
+                    ProductEmbedding(
+                        product_id=product.id,
+                        chunk_index=0,
+                        chunk_text=text,
+                        embedding=vector,
+                        content_hash=content_hash,
+                        embedding_model=model_name,
+                        embedding_version=product.embedding_version,
+                    )
+                )
                 product.embedding = vector
                 product.embedding_status = EmbeddingStatus.COMPLETED
                 product.embedding_error = None

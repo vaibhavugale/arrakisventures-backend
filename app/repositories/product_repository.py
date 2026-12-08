@@ -293,6 +293,7 @@ class ProductRepository:
                 Product.is_deleted.is_(False),  # type: ignore[attr-defined]
                 Product.status == ProductStatus.ACTIVE,
                 Product.embedding.is_not(None),  # type: ignore[union-attr]
+                distance_expr <= 0.45,
             )
             .options(selectinload(Product.images))
             .execution_options(populate_existing=True)

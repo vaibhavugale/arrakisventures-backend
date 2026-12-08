@@ -168,9 +168,9 @@ class AISearchService:
             count_stmt = count_stmt.join(Category, Product.category_id == Category.id)
             items_stmt = items_stmt.join(Category, Product.category_id == Category.id)
 
-        total = int((await session.exec(count_stmt.where(*conditions))).one())  # type: ignore[arg-type]
-
         distance_expr = Product.embedding.cosine_distance(query_vector)  # type: ignore[union-attr]
+        conditions.append(distance_expr <= 0.45)
+        total = int((await session.exec(count_stmt.where(*conditions))).one())  # type: ignore[arg-type]
         if sort_by and sort_by.strip().lower() in {
             "price",
             "price_asc",

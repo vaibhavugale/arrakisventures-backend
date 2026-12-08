@@ -1,22 +1,28 @@
 import asyncio
 from datetime import timedelta
 from decimal import Decimal
+import hashlib
 import logging
 
 from sqlmodel import select
 
+from app.core.config import settings
 from app.core.database import async_session_factory, dispose_engine
 from app.core.security import hash_password
 from app.enums.marketplace import (
     AuctionStatus,
     EmbeddingStatus,
+    IngestionOperation,
+    IngestionStatus,
     ListingType,
     ProductStatus,
     UserRole,
 )
 from app.models.base import utc_now
 from app.models.category import Category
+from app.models.ingestion_job import IngestionJob
 from app.models.product import Product
+from app.models.product_embedding import ProductEmbedding
 from app.models.user import User
 from app.repositories.category_repository import CategoryRepository
 from app.repositories.user_repository import UserRepository
@@ -434,9 +440,16 @@ async def seed_marketplace() -> None:
                     )
                     session.add(product)
                     await session.flush()
+                    job = IngestionJob(
+                        product_id=product.id,
+                        operation=IngestionOperation.CREATE,
+                        status=IngestionStatus.PENDING,
+                    )
+                    session.add(job)
                     created_count += 1
                 else:
                     product = existing_prod
+                    job = None
 
                 if product.embedding is None:
                     text = build_product_embedding_text(
@@ -444,10 +457,32 @@ async def seed_marketplace() -> None:
                     )
                     vector = await ai_provider.generate_embedding(text)
                     if vector is not None:
+                        now_emb = utc_now()
+                        model_name = (
+                            settings.GEMINI_EMBEDDING_MODEL
+                            if settings.AI_PROVIDER == "gemini"
+                            else settings.OLLAMA_EMBEDDING_MODEL
+                        )
+                        content_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
+                        session.add(
+                            ProductEmbedding(
+                                product_id=product.id,
+                                chunk_index=0,
+                                chunk_text=text,
+                                embedding=vector,
+                                content_hash=content_hash,
+                                embedding_model=model_name,
+                                embedding_version=product.embedding_version,
+                            )
+                        )
                         product.embedding = vector
                         product.embedding_status = EmbeddingStatus.COMPLETED
-                        product.embedding_updated_at = utc_now()
+                        product.embedding_updated_at = now_emb
                         session.add(product)
+                        if job is not None:
+                            job.status = IngestionStatus.COMPLETED
+                            job.processed_at = now_emb
+                            session.add(job)
                         embedded_count += 1
 
             await session.commit()

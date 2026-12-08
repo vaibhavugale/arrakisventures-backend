@@ -83,7 +83,7 @@ class ProductEmbedding(SQLModel, table=True):
         sa_column=Column(Text, nullable=False),
     )
     embedding: list[float] = Field(
-        sa_column=Column(Vector(settings.EMBEDDING_DIMENSIONS), nullable=False),
+        sa_column=Column(Vector(settings.PRODUCT_EMBEDDING_DIMENSIONS), nullable=False),
     )
     content_hash: str = Field(
         max_length=64,
