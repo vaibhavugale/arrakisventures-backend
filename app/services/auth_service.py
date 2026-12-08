@@ -23,7 +23,6 @@ from app.schemas.auth import (
     ForgotPasswordRequest,
     LoginRequest,
     MessageResponse,
-    RefreshTokenRequest,
     TokenResponse,
 )
 from app.schemas.user import UserRegisterRequest, UserResponse
@@ -45,8 +44,8 @@ class AuthService:
         self,
         session: AsyncSession,
         payload: UserRegisterRequest,
-    ) -> AuthResponse:
-        """Register a new BUYER user with email and password and issue JWT tokens."""
+    ) -> tuple[AuthResponse, str]:
+        """Register a new BUYER user and return AuthResponse + refresh token."""
         existing = await self._user_repo.get_by_email(session, str(payload.email))
         if existing is not None:
             raise HTTPException(
@@ -62,18 +61,21 @@ class AuthService:
             is_active=True,
         )
         created = await self._user_repo.create_user(session, user)
-        tokens = self._build_token_response(created)
-        return AuthResponse(
-            user=UserResponse.model_validate(created),
-            **tokens.model_dump(),
+        tokens, refresh_token = self._build_token_pair(created)
+        return (
+            AuthResponse(
+                user=UserResponse.model_validate(created),
+                **tokens.model_dump(),
+            ),
+            refresh_token,
         )
 
     async def login(
         self,
         session: AsyncSession,
         payload: LoginRequest,
-    ) -> TokenResponse:
-        """Authenticate a user by email or user_id and password and issue JWT tokens."""
+    ) -> tuple[TokenResponse, str]:
+        """Authenticate a user and return access TokenResponse + refresh token."""
         user: User | None = None
         if payload.email is not None:
             user = await self._user_repo.get_by_email(session, str(payload.email))
@@ -93,16 +95,23 @@ class AuthService:
                 detail="User account is inactive.",
             )
 
-        return self._build_token_response(user)
+        return self._build_token_pair(user)
 
     async def refresh_access_token(
         self,
         session: AsyncSession,
-        payload: RefreshTokenRequest,
-    ) -> TokenResponse:
-        """Verify a refresh token and issue a fresh access and refresh token pair."""
+        refresh_token: str | None,
+    ) -> tuple[TokenResponse, str]:
+        """Verify a refresh token cookie and issue a new access + refresh token pair."""
+        if not refresh_token:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Refresh token cookie is missing.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
         try:
-            claims = decode_refresh_token(payload.refresh_token)
+            claims = decode_refresh_token(refresh_token)
             user_id = uuid.UUID(str(claims["sub"]))
         except (InvalidTokenError, ValueError, KeyError) as exc:
             raise HTTPException(
@@ -119,7 +128,7 @@ class AuthService:
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
-        return self._build_token_response(user)
+        return self._build_token_pair(user)
 
     async def forgot_password(
         self,
@@ -174,11 +183,13 @@ class AuthService:
         return MessageResponse(message="Password has been reset successfully.")
 
     @staticmethod
-    def _build_token_response(user: User) -> TokenResponse:
+    def _build_token_pair(user: User) -> tuple[TokenResponse, str]:
         access_token = create_access_token(user.id, user.role.value)
         refresh_token = create_refresh_token(user.id, user.role.value)
-        return TokenResponse(
-            access_token=access_token,
-            refresh_token=refresh_token,
-            expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        return (
+            TokenResponse(
+                access_token=access_token,
+                expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+            ),
+            refresh_token,
         )

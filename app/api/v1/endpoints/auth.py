@@ -1,8 +1,9 @@
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Cookie, Depends, Request, Response, status
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.core.config import settings
 from app.core.database import get_session
 from app.core.dependencies import get_current_user
 from app.models.user import User
@@ -11,7 +12,6 @@ from app.schemas.auth import (
     ForgotPasswordRequest,
     LoginRequest,
     MessageResponse,
-    RefreshTokenRequest,
     ResetPasswordBodyRequest,
     ResetPasswordRequest,
     TokenResponse,
@@ -21,6 +21,9 @@ from app.services.auth_service import AuthService
 from app.services.email_service import EmailService
 
 router = APIRouter()
+
+REFRESH_COOKIE_NAME = "refresh_token"
+REFRESH_COOKIE_PATH = "/api/v1/auth"
 
 
 def get_email_service() -> EmailService:
@@ -33,6 +36,18 @@ def get_auth_service(
 ) -> AuthService:
     """Provide the AuthService instance."""
     return AuthService(email_service=email_service)
+
+
+def _set_refresh_cookie(response: Response, refresh_token: str) -> None:
+    response.set_cookie(
+        key=REFRESH_COOKIE_NAME,
+        value=refresh_token,
+        httponly=True,
+        secure=settings.ENVIRONMENT == "production",
+        samesite="lax",
+        max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
+        path=REFRESH_COOKIE_PATH,
+    )
 
 
 def _extract_request_base_url(request: Request) -> str:
@@ -62,11 +77,14 @@ def _extract_request_base_url(request: Request) -> str:
 )
 async def register(
     payload: UserRegisterRequest,
+    response: Response,
     session: AsyncSession = Depends(get_session),
     service: AuthService = Depends(get_auth_service),
 ) -> AuthResponse:
-    """Sign up a new BUYER user with name, email, and password."""
-    return await service.register(session, payload)
+    """Sign up a new BUYER user, set refresh_token cookie, and return access_token."""
+    auth_response, refresh_token = await service.register(session, payload)
+    _set_refresh_cookie(response, refresh_token)
+    return auth_response
 
 
 @router.post(
@@ -81,29 +99,48 @@ async def register(
 )
 async def login(
     payload: LoginRequest,
+    response: Response,
     session: AsyncSession = Depends(get_session),
     service: AuthService = Depends(get_auth_service),
 ) -> TokenResponse:
-    """Authenticate using email (or user_id) and password and return JWT tokens."""
-    return await service.login(session, payload)
+    """Authenticate, set HttpOnly refresh_token cookie, and return access_token."""
+    token_response, refresh_token = await service.login(session, payload)
+    _set_refresh_cookie(response, refresh_token)
+    return token_response
 
 
 @router.post(
     "/refresh",
     response_model=TokenResponse,
-    summary="Refresh access token",
+    summary="Refresh access token using HttpOnly refresh_token cookie",
     responses={
-        401: {"description": "Invalid or expired refresh token"},
-        422: {"description": "Validation error"},
+        401: {"description": "Missing, invalid, or expired refresh token cookie"},
     },
 )
 async def refresh_token(
-    payload: RefreshTokenRequest,
+    response: Response,
+    refresh_token_cookie: str | None = Cookie(default=None, alias=REFRESH_COOKIE_NAME),
     session: AsyncSession = Depends(get_session),
     service: AuthService = Depends(get_auth_service),
 ) -> TokenResponse:
-    """Exchange a valid refresh token for a new access and refresh token pair."""
-    return await service.refresh_access_token(session, payload)
+    """Rotate refresh_token cookie and return a new access_token."""
+    token_response, new_refresh_token = await service.refresh_access_token(
+        session,
+        refresh_token_cookie,
+    )
+    _set_refresh_cookie(response, new_refresh_token)
+    return token_response
+
+
+@router.post(
+    "/logout",
+    response_model=MessageResponse,
+    summary="Log out and clear refresh_token cookie",
+)
+async def logout(response: Response) -> MessageResponse:
+    """Clear the HttpOnly refresh_token cookie."""
+    response.delete_cookie(key=REFRESH_COOKIE_NAME, path=REFRESH_COOKIE_PATH)
+    return MessageResponse(message="Logged out successfully.")
 
 
 @router.post(
@@ -122,7 +159,7 @@ async def forgot_password(
     session: AsyncSession = Depends(get_session),
     service: AuthService = Depends(get_auth_service),
 ) -> MessageResponse:
-    """Send a password reset magic link ({request_origin}/reset/{token}) via SMTP."""
+    """Send a password reset magic link ({request_base_url}/reset/{token}) via SMTP."""
     base_url = _extract_request_base_url(request)
     return await service.forgot_password(session, payload, base_url=base_url)
 

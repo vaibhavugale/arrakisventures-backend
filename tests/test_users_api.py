@@ -125,7 +125,8 @@ async def test_register_and_email_login_flow(
     assert reg_body["user"]["email"] == email
     assert reg_body["user"]["role"] == "BUYER"
     assert reg_body["access_token"]
-    assert reg_body["refresh_token"]
+    assert "refresh_token" not in reg_body
+    assert reg_res.cookies.get("refresh_token")
 
     # Duplicate email -> 409
     dup_res = await client.post(

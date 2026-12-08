@@ -55,10 +55,9 @@ class RefreshTokenRequest(BaseModel):
 
 
 class TokenResponse(BaseModel):
-    """JWT access and refresh token response."""
+    """JWT access token response (refresh token is issued via HttpOnly cookie)."""
 
     access_token: str
-    refresh_token: str
     token_type: str = "bearer"
     expires_in: int
 

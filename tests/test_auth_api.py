@@ -118,7 +118,7 @@ async def test_cors_allows_configured_origin(auth_context: dict[str, object]) ->
 async def test_login_with_user_id_and_password_and_refresh_flow(
     auth_context: dict[str, object],
 ) -> None:
-    """Test login (user_id and userId), /me, token refresh, and token-type isolation."""
+    """Test login (user_id and userId), HttpOnly refresh cookie, /me, and logout."""
     client: AsyncClient = auth_context["client"]  # type: ignore[assignment]
     user: User = auth_context["active_user"]  # type: ignore[assignment]
     password: str = auth_context["password"]  # type: ignore[assignment]
@@ -133,7 +133,10 @@ async def test_login_with_user_id_and_password_and_refresh_flow(
     assert tokens["token_type"] == "bearer"
     assert tokens["expires_in"] > 0
     assert tokens["access_token"]
-    assert tokens["refresh_token"]
+    assert "refresh_token" not in tokens
+
+    refresh_cookie = res.cookies.get("refresh_token")
+    assert refresh_cookie
 
     # Login also accepts camelCase userId
     camel_res = await client.post(
@@ -141,6 +144,7 @@ async def test_login_with_user_id_and_password_and_refresh_flow(
         json={"userId": str(user.id), "password": password},
     )
     assert camel_res.status_code == 200
+    assert camel_res.cookies.get("refresh_token")
 
     # Access /me with access_token
     me_res = await client.get(
@@ -156,26 +160,27 @@ async def test_login_with_user_id_and_password_and_refresh_flow(
     # Refresh token cannot be used as an access token -> 401
     wrong_use_me = await client.get(
         "/api/v1/auth/me",
-        headers={"Authorization": f"Bearer {tokens['refresh_token']}"},
+        headers={"Authorization": f"Bearer {refresh_cookie}"},
     )
     assert wrong_use_me.status_code == 401
 
-    # Access token cannot be used on /refresh -> 401
+    # Access token cannot be used as refresh_token cookie -> 401
     wrong_use_refresh = await client.post(
         "/api/v1/auth/refresh",
-        json={"refresh_token": tokens["access_token"]},
+        cookies={"refresh_token": tokens["access_token"]},
     )
     assert wrong_use_refresh.status_code == 401
 
-    # Valid refresh token yields fresh access & refresh tokens
+    # Valid refresh_token cookie yields fresh access_token and rotated cookie
     refresh_res = await client.post(
         "/api/v1/auth/refresh",
-        json={"refresh_token": tokens["refresh_token"]},
+        cookies={"refresh_token": refresh_cookie},
     )
     assert refresh_res.status_code == 200, refresh_res.text
     refreshed = refresh_res.json()
+    assert "refresh_token" not in refreshed
     assert refreshed["access_token"] != tokens["access_token"]
-    assert refreshed["refresh_token"] != tokens["refresh_token"]
+    assert refresh_res.cookies.get("refresh_token") != refresh_cookie
 
     me_after_refresh = await client.get(
         "/api/v1/auth/me",
@@ -183,6 +188,11 @@ async def test_login_with_user_id_and_password_and_refresh_flow(
     )
     assert me_after_refresh.status_code == 200
     assert me_after_refresh.json()["id"] == str(user.id)
+
+    # Logout clears refresh_token cookie
+    logout_res = await client.post("/api/v1/auth/logout")
+    assert logout_res.status_code == 200
+    assert (await client.post("/api/v1/auth/refresh")).status_code == 401
 
 
 @pytest.mark.asyncio
@@ -216,7 +226,7 @@ async def test_login_and_refresh_failure_cases(
     )
     assert inactive_res.status_code == 403
 
-    # Expired refresh token -> 401
+    # Expired refresh token cookie -> 401
     expired_refresh = create_refresh_token(
         active_user.id,
         active_user.role.value,
@@ -224,18 +234,18 @@ async def test_login_and_refresh_failure_cases(
     )
     expired_res = await client.post(
         "/api/v1/auth/refresh",
-        json={"refresh_token": expired_refresh},
+        cookies={"refresh_token": expired_refresh},
     )
     assert expired_res.status_code == 401
 
-    # Inactive user refresh token -> 401
+    # Inactive user refresh token cookie -> 401
     inactive_refresh = create_refresh_token(
         inactive_user.id,
         inactive_user.role.value,
     )
     inactive_refresh_res = await client.post(
         "/api/v1/auth/refresh",
-        json={"refresh_token": inactive_refresh},
+        cookies={"refresh_token": inactive_refresh},
     )
     assert inactive_refresh_res.status_code == 401
 
