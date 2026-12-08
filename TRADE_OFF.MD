@@ -1,0 +1,1 @@
+### Auctions are single-unit; multi-unit auctions were intentionally scoped out
