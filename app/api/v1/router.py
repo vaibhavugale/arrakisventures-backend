@@ -8,6 +8,11 @@ api_router.include_router(users.router, prefix="/users", tags=["Users"])
 api_router.include_router(categories.router, prefix="/categories", tags=["Categories"])
 api_router.include_router(products.router, prefix="/products", tags=["Products"])
 api_router.include_router(
+    product_images.standalone_router,
+    prefix="/product-images",
+    tags=["Product Images"],
+)
+api_router.include_router(
     product_images.router,
     prefix="/products/{product_id}/images",
     tags=["Product Images"],

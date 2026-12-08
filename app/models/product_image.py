@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Optional
 import uuid
 
 from sqlalchemy import (
@@ -49,11 +49,12 @@ class ProductImage(SQLModel, table=True):
             nullable=False,
         ),
     )
-    product_id: uuid.UUID = Field(
+    product_id: uuid.UUID | None = Field(
+        default=None,
         sa_column=Column(
             PG_UUID(as_uuid=True),
             ForeignKey("products.id", ondelete="CASCADE"),
-            nullable=False,
+            nullable=True,
             index=True,
         ),
     )
@@ -77,5 +78,5 @@ class ProductImage(SQLModel, table=True):
         ),
     )
 
-    product: "Product" = Relationship(back_populates="images")
+    product: Optional["Product"] = Relationship(back_populates="images")
 

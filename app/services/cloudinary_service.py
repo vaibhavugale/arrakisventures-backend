@@ -69,12 +69,13 @@ class CloudinaryService:
         self,
         file_bytes: bytes,
         *,
-        product_id: uuid.UUID,
+        product_id: uuid.UUID | None = None,
         image_id: uuid.UUID,
     ) -> str:
         """Upload image bytes to Cloudinary and return the HTTPS secure_url."""
         self._ensure_configured()
-        folder = f"{settings.CLOUDINARY_UPLOAD_FOLDER.strip('/')}/{product_id}"
+        subfolder = str(product_id) if product_id is not None else "staged"
+        folder = f"{settings.CLOUDINARY_UPLOAD_FOLDER.strip('/')}/{subfolder}"
 
         try:
             result = await asyncio.to_thread(

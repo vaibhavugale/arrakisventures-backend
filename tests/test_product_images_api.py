@@ -167,8 +167,113 @@ async def test_product_image_openapi_routes_registered(
     res = await client.get("/openapi.json")
     assert res.status_code == 200
     paths = res.json()["paths"]
+    assert "/api/v1/product-images/upload" in paths
+    assert "/api/v1/product-images/{image_id}" in paths
     assert "/api/v1/products/{product_id}/images" in paths
     assert "/api/v1/products/{product_id}/images/{image_id}" in paths
+
+
+@pytest.mark.asyncio
+async def test_standalone_image_upload_and_attach_to_product_flow(
+    image_api_context: dict[str, object],
+) -> None:
+    """Upload standalone images first, attach via image_ids on create/update, and delete staged."""
+    client: AsyncClient = image_api_context["client"]  # type: ignore[assignment]
+    existing_product: Product = image_api_context["product"]  # type: ignore[assignment]
+    fake_cloud: FakeCloudinaryService = image_api_context["cloudinary"]  # type: ignore[assignment]
+    admin_headers: dict[str, str] = image_api_context["admin_headers"]  # type: ignore[assignment]
+
+    # 1. Upload two standalone images before creating the product
+    up1 = await client.post(
+        "/api/v1/product-images/upload",
+        files={"file": ("staged-1.png", b"staged-1", "image/png")},
+        data={"display_order": "0", "is_primary": "true"},
+        headers=admin_headers,
+    )
+    assert up1.status_code == 201, up1.text
+    staged1 = up1.json()
+    assert staged1["product_id"] is None
+
+    up2 = await client.post(
+        "/api/v1/product-images/upload",
+        files={"file": ("staged-2.png", b"staged-2", "image/png")},
+        data={"display_order": "1", "is_primary": "false"},
+        headers=admin_headers,
+    )
+    assert up2.status_code == 201, up2.text
+    staged2 = up2.json()
+
+    up3 = await client.post(
+        "/api/v1/product-images/upload",
+        files={"file": ("staged-3.png", b"staged-3", "image/png")},
+        data={"display_order": "2", "is_primary": "false"},
+        headers=admin_headers,
+    )
+    assert up3.status_code == 201
+    staged3 = up3.json()
+
+    # 2. Create a product attaching staged1 & staged2 via image_ids
+    create_res = await client.post(
+        "/api/v1/products",
+        json={
+            "title": "Product With Staged Images",
+            "description": "Created using standalone uploaded image_ids",
+            "category_id": str(existing_product.category_id),
+            "listing_type": "FIXED_PRICE",
+            "price": "199.00",
+            "stock": 5,
+            "image_ids": [staged1["id"], staged2["id"]],
+        },
+        headers=admin_headers,
+    )
+    assert create_res.status_code == 201, create_res.text
+    created = create_res.json()
+    assert len(created["images"]) == 2
+    assert {img["id"] for img in created["images"]} == {staged1["id"], staged2["id"]}
+    assert all(img["product_id"] == created["id"] for img in created["images"])
+
+    # 3. Re-attaching staged1 to another product fails with 409 Conflict
+    conflict_res = await client.post(
+        "/api/v1/products",
+        json={
+            "title": "Conflict Product",
+            "description": "Should fail",
+            "category_id": str(existing_product.category_id),
+            "listing_type": "FIXED_PRICE",
+            "price": "99.00",
+            "stock": 1,
+            "image_ids": [staged1["id"]],
+        },
+        headers=admin_headers,
+    )
+    assert conflict_res.status_code == 409
+
+    # 4. Update product using image_ids: keep staged1, drop staged2, attach staged3
+    upd_res = await client.put(
+        f"/api/v1/products/{created['id']}",
+        json={"image_ids": [staged1["id"], staged3["id"]]},
+        headers=admin_headers,
+    )
+    assert upd_res.status_code == 200, upd_res.text
+    assert {img["id"] for img in upd_res.json()["images"]} == {
+        staged1["id"],
+        staged3["id"],
+    }
+
+    # 5. Upload and delete an unused staged image directly
+    up4 = await client.post(
+        "/api/v1/product-images/upload",
+        files={"file": ("unused.png", b"unused", "image/png")},
+        headers=admin_headers,
+    )
+    assert up4.status_code == 201
+    staged4 = up4.json()
+    del_res = await client.delete(
+        f"/api/v1/product-images/{staged4['id']}",
+        headers=admin_headers,
+    )
+    assert del_res.status_code == 200
+    assert staged4["image_url"] in fake_cloud.deleted_urls
 
 
 @pytest.mark.asyncio

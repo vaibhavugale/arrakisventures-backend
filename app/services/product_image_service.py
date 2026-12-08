@@ -30,6 +30,67 @@ class ProductImageService:
         self._product_repo = product_repository or ProductRepository()
         self._cloudinary = cloudinary_service or CloudinaryService()
 
+    async def upload_standalone_image(
+        self,
+        session: AsyncSession,
+        *,
+        file: UploadFile,
+        display_order: int,
+        is_primary: bool,
+    ) -> ProductImageResponse:
+        """Upload an unattached image to Cloudinary and return its product_image id."""
+        file_bytes = await self._cloudinary.validate_and_read_upload(file)
+
+        image_id = uuid.uuid4()
+        secure_url = await self._cloudinary.upload_image(
+            file_bytes,
+            product_id=None,
+            image_id=image_id,
+        )
+
+        image = ProductImage(
+            id=image_id,
+            product_id=None,
+            image_url=secure_url,
+            display_order=display_order,
+            is_primary=is_primary,
+        )
+        try:
+            created = await self._image_repo.create_image(session, image)
+        except Exception:
+            await self._safe_delete_cloudinary_asset(secure_url)
+            raise
+
+        return ProductImageResponse.model_validate(created)
+
+    async def delete_standalone_image(
+        self,
+        session: AsyncSession,
+        current_user: User,
+        image_id: uuid.UUID,
+    ) -> ProductImageDeleteResponse:
+        """Delete a staged image (or an attached image if caller owns its product)."""
+        image = await self._image_repo.get_by_id(session, image_id)
+        if image is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Product image not found.",
+            )
+
+        if image.product_id is not None:
+            await self._get_manageable_product(session, current_user, image.product_id)
+
+        image_url = image.image_url
+        product_id = image.product_id
+        await self._image_repo.delete_image(session, image)
+        await self._cloudinary.delete_image_by_url(image_url)
+
+        return ProductImageDeleteResponse(
+            message="Product image deleted successfully.",
+            id=image_id,
+            product_id=product_id,
+        )
+
     async def upload_product_image(
         self,
         session: AsyncSession,

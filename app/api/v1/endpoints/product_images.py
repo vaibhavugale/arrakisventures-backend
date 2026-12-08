@@ -18,6 +18,7 @@ from app.services.cloudinary_service import CloudinaryService
 from app.services.product_image_service import ProductImageService
 
 router = APIRouter()
+standalone_router = APIRouter()
 
 
 def get_cloudinary_service() -> CloudinaryService:
@@ -200,4 +201,55 @@ async def delete_product_image(
         product_id,
         image_id,
     )
+
+
+@standalone_router.post(
+    "/upload",
+    response_model=ProductImageResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Upload a standalone product image (returns product_image id)",
+    responses={
+        401: {"description": "Authentication required"},
+        403: {"description": "Insufficient permissions"},
+        422: {"description": "Invalid image file or parameters"},
+        502: {"description": "Cloudinary upstream error"},
+        503: {"description": "Cloudinary is not configured"},
+    },
+)
+async def upload_standalone_product_image(
+    file: UploadFile = File(..., description="Image file (JPEG, PNG, WebP, GIF, AVIF)"),
+    display_order: int = Form(default=0, ge=0),
+    is_primary: bool = Form(default=False),
+    session: AsyncSession = Depends(get_session),
+    _current_user: User = Depends(require_product_manager),
+    service: ProductImageService = Depends(get_product_image_service),
+) -> ProductImageResponse:
+    """Upload an image to Cloudinary before creating a product and return its ID."""
+    return await service.upload_standalone_image(
+        session,
+        file=file,
+        display_order=display_order,
+        is_primary=is_primary,
+    )
+
+
+@standalone_router.delete(
+    "/{image_id}",
+    response_model=ProductImageDeleteResponse,
+    summary="Delete a staged or owned product image by ID",
+    responses={
+        401: {"description": "Authentication required"},
+        403: {"description": "Insufficient permissions"},
+        404: {"description": "Product image not found"},
+        502: {"description": "Cloudinary upstream error"},
+    },
+)
+async def delete_standalone_product_image(
+    image_id: uuid.UUID,
+    session: AsyncSession = Depends(get_session),
+    current_user: User = Depends(require_product_manager),
+    service: ProductImageService = Depends(get_product_image_service),
+) -> ProductImageDeleteResponse:
+    """Delete an unattached staged image (or an attached image owned by caller)."""
+    return await service.delete_standalone_image(session, current_user, image_id)
 

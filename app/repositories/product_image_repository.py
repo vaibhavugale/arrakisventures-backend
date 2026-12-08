@@ -23,6 +23,25 @@ class ProductImageRepository:
         )
         return list((await session.exec(statement)).all())
 
+    async def get_by_id(
+        self,
+        session: AsyncSession,
+        image_id: uuid.UUID,
+    ) -> ProductImage | None:
+        """Fetch a product image by primary key regardless of product attachment."""
+        return await session.get(ProductImage, image_id)
+
+    async def get_by_ids(
+        self,
+        session: AsyncSession,
+        image_ids: list[uuid.UUID],
+    ) -> list[ProductImage]:
+        """Fetch multiple product images by their primary keys."""
+        if not image_ids:
+            return []
+        statement = select(ProductImage).where(ProductImage.id.in_(image_ids))  # type: ignore[attr-defined]
+        return list((await session.exec(statement)).all())
+
     async def get_image_by_id(
         self,
         session: AsyncSession,
@@ -43,7 +62,7 @@ class ProductImageRepository:
     ) -> ProductImage:
         """Persist a new product image, clearing any existing primary image if needed."""
         try:
-            if image.is_primary:
+            if image.is_primary and image.product_id is not None:
                 await self._clear_primary_flag(session, image.product_id)
             session.add(image)
             await session.commit()
@@ -62,7 +81,7 @@ class ProductImageRepository:
     ) -> ProductImage:
         """Persist updates to an existing product image inside a transaction."""
         try:
-            if clear_other_primaries:
+            if clear_other_primaries and image.product_id is not None:
                 await self._clear_primary_flag(
                     session,
                     image.product_id,
