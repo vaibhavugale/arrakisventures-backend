@@ -52,3 +52,9 @@ app.include_router(cart_endpoints.router, prefix="/cart", tags=["Cart"])
 app.include_router(order_endpoints.checkout_router, prefix="/checkout", tags=["Checkout"])
 app.include_router(order_endpoints.orders_router, prefix="/orders", tags=["Orders"])
 
+
+@app.get("/health", tags=["Health"], summary="Health check")
+async def health_check() -> dict[str, str]:
+    """Return service health status."""
+    return {"status": "ok"}
+
