@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import uuid
 
@@ -203,6 +204,16 @@ async def test_create_product_success_and_auth_enforcement(
             "buy_now_price": "100.00",
             "min_bid_increment": "10.00",
         },
+        # AUCTION with stock > 1 (strictly 1 required)
+        {
+            "listing_type": "AUCTION",
+            "price": None,
+            "starting_price": "100.00",
+            "min_bid_increment": "5.00",
+            "stock": 2,
+            "auction_start_time": datetime.now(timezone.utc).isoformat(),
+            "auction_end_time": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
+        },
         # Negative stock
         {"listing_type": "FIXED_PRICE", "price": "100.00", "stock": -1},
         # Blank title
@@ -356,6 +367,8 @@ async def test_list_products_pagination_search_filtering_and_sorting(
                 "starting_price": "500.00",
                 "min_bid_increment": "25.00",
                 "stock": 1,
+                "auction_start_time": (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(),
+                "auction_end_time": (datetime.now(timezone.utc) + timedelta(days=2)).isoformat(),
             },
             True,
         ),
@@ -566,6 +579,8 @@ async def test_update_product_success_images_and_immutable_fields(
             "buy_now_price": "650.00",
             "min_bid_increment": "15.00",
             "stock": 1,
+            "auction_start_time": (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(),
+            "auction_end_time": (datetime.now(timezone.utc) + timedelta(days=3)).isoformat(),
             "specifications": {"movement": "automatic", "limited": True},
             "status": ProductStatus.ACTIVE.value,
             "images": [

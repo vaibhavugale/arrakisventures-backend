@@ -15,7 +15,12 @@ from pydantic import (
     model_validator,
 )
 
-from app.enums.marketplace import EmbeddingStatus, ListingType, ProductStatus
+from app.enums.marketplace import (
+    AuctionStatus,
+    EmbeddingStatus,
+    ListingType,
+    ProductStatus,
+)
 
 PositiveMoney = Annotated[Decimal, Field(gt=0, max_digits=12, decimal_places=2)]
 
@@ -28,6 +33,34 @@ class ProductSortBy(str, Enum):
     PRICE_ASC = "price_asc"
     PRICE_DESC = "price_desc"
     ENDING_SOON = "ending_soon"
+
+
+def validate_auction_window_and_stock(
+    *,
+    listing_type: ListingType,
+    stock: int,
+    auction_start_time: datetime | None,
+    auction_end_time: datetime | None,
+    enforce_active_stock_one: bool = True,
+) -> None:
+    """Validate auction start/end times and strict stock==1 rule for auction listings."""
+    if listing_type == ListingType.FIXED_PRICE:
+        if auction_start_time is not None or auction_end_time is not None:
+            raise ValueError(
+                "auction_start_time and auction_end_time must not be set for FIXED_PRICE listings."
+            )
+        return
+
+    if auction_start_time is None or auction_end_time is None:
+        raise ValueError(
+            f"auction_start_time and auction_end_time are required for {listing_type.value} listings."
+        )
+    if auction_end_time <= auction_start_time:
+        raise ValueError("auction_end_time must be after auction_start_time.")
+    if enforce_active_stock_one and stock != 1:
+        raise ValueError(
+            f"stock must be strictly 1 for {listing_type.value} listings."
+        )
 
 
 def _strip_non_empty(value: str, field_name: str) -> str:
@@ -184,6 +217,8 @@ class ProductCreate(BaseModel):
     starting_price: PositiveMoney | None = None
     buy_now_price: PositiveMoney | None = None
     min_bid_increment: PositiveMoney | None = None
+    auction_start_time: datetime | None = None
+    auction_end_time: datetime | None = None
     stock: int = Field(default=0, ge=0)
     specifications: dict[str, Any] = Field(default_factory=dict)
     images: list[ProductImageCreate] = Field(default_factory=list)
@@ -221,12 +256,24 @@ class ProductCreate(BaseModel):
     def validate_pricing_rules(self) -> "ProductCreate":
         if self.images and self.image_ids:
             raise ValueError("Provide either images or image_ids, not both.")
+        if (
+            self.listing_type in (ListingType.AUCTION, ListingType.AUCTION_WITH_BUY_NOW)
+            and "stock" not in self.model_fields_set
+        ):
+            self.stock = 1
+
         validate_listing_pricing(
             listing_type=self.listing_type,
             price=self.price,
             starting_price=self.starting_price,
             buy_now_price=self.buy_now_price,
             min_bid_increment=self.min_bid_increment,
+        )
+        validate_auction_window_and_stock(
+            listing_type=self.listing_type,
+            stock=self.stock,
+            auction_start_time=self.auction_start_time,
+            auction_end_time=self.auction_end_time,
         )
         return self
 
@@ -244,6 +291,8 @@ class ProductUpdate(BaseModel):
     starting_price: PositiveMoney | None = None
     buy_now_price: PositiveMoney | None = None
     min_bid_increment: PositiveMoney | None = None
+    auction_start_time: datetime | None = None
+    auction_end_time: datetime | None = None
     stock: int | None = Field(default=None, ge=0)
     specifications: dict[str, Any] | None = None
     status: ProductStatus | None = None
@@ -327,6 +376,13 @@ class ProductResponse(BaseModel):
     starting_price: Decimal | None
     buy_now_price: Decimal | None
     min_bid_increment: Decimal | None
+    auction_start_time: datetime | None
+    auction_end_time: datetime | None
+    auction_status: AuctionStatus | None
+    highest_bid: Decimal | None
+    highest_bidder_id: uuid.UUID | None
+    winner_id: uuid.UUID | None
+    is_paid: bool
     stock: int
     specifications: dict[str, Any]
     status: ProductStatus

@@ -67,5 +67,8 @@ class User(SQLModel, table=True):
         ),
     )
 
-    products: list["Product"] = Relationship(back_populates="seller")
+    products: list["Product"] = Relationship(
+        back_populates="seller",
+        sa_relationship_kwargs={"foreign_keys": "[Product.seller_id]"},
+    )
 

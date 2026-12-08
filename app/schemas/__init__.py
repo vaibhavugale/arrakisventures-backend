@@ -1,3 +1,24 @@
+from app.schemas.ai import (
+    AISearchRequest,
+    AISearchResponse,
+    RecommendationResponse,
+)
+from app.schemas.cart import (
+    CartItemAddRequest,
+    CartItemResponse,
+    CartItemUpdateRequest,
+    CartResponse,
+)
+from app.schemas.order import (
+    BidHistoryItemResponse,
+    BidHistoryResponse,
+    BidResponse,
+    CheckoutRequest,
+    OrderItemResponse,
+    OrderListResponse,
+    OrderResponse,
+    PlaceBidRequest,
+)
 from app.schemas.auth import (
     AuthResponse,
     ForgotPasswordRequest,
@@ -39,7 +60,21 @@ from app.schemas.user import (
 )
 
 __all__ = [
+    "AISearchRequest",
+    "AISearchResponse",
     "AuthResponse",
+    "BidHistoryItemResponse",
+    "BidHistoryResponse",
+    "BidResponse",
+    "CartItemAddRequest",
+    "CartItemResponse",
+    "CartItemUpdateRequest",
+    "CartResponse",
+    "CheckoutRequest",
+    "OrderItemResponse",
+    "OrderListResponse",
+    "OrderResponse",
+    "PlaceBidRequest",
     "CategoryCreate",
     "CategoryDeleteResponse",
     "CategoryListResponse",
@@ -59,6 +94,7 @@ __all__ = [
     "ProductResponse",
     "ProductSortBy",
     "ProductUpdate",
+    "RecommendationResponse",
     "RefreshTokenRequest",
     "ResetPasswordBodyRequest",
     "ResetPasswordRequest",

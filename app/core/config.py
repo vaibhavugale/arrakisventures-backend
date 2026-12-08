@@ -57,6 +57,18 @@ class Settings(BaseSettings):
         default_factory=lambda: ["http://localhost:3000", "http://localhost:5173"]
     )
 
+    AI_PROVIDER: Literal["gemini", "ollama"] = "gemini"
+    AI_TIMEOUT_SECONDS: float = Field(default=15.0, gt=0)
+    PRODUCT_EMBEDDING_DIMENSIONS: int = Field(default=768, gt=0)
+
+    GEMINI_API_KEY: str = ""
+    GEMINI_CHAT_MODEL: str = "gemini-2.5-flash"
+    GEMINI_EMBEDDING_MODEL: str = "models/text-embedding-004"
+
+    OLLAMA_BASE_URL: str = "http://localhost:11434"
+    OLLAMA_CHAT_MODEL: str = "llama3.2"
+    OLLAMA_EMBEDDING_MODEL: str = "nomic-embed-text"
+
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
     def parse_cors_origins(cls, value: object) -> list[str]:

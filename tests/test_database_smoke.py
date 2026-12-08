@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import hashlib
 import uuid
@@ -68,6 +69,8 @@ async def test_product_and_embeddings_smoke_test() -> None:
                 starting_price=Decimal("100.00"),
                 buy_now_price=Decimal("250.00"),
                 min_bid_increment=Decimal("10.00"),
+                auction_start_time=datetime.now(timezone.utc),
+                auction_end_time=datetime.now(timezone.utc) + timedelta(days=2),
                 stock=1,
                 specifications={"brand": "KeyMaster", "layout": "75%"},
                 status=ProductStatus.ACTIVE,

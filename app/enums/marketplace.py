@@ -50,3 +50,36 @@ class IngestionStatus(str, Enum):
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
 
+
+class AuctionStatus(str, Enum):
+    """Lifecycle status of a product auction."""
+
+    ACTIVE = "ACTIVE"
+    SOLD = "SOLD"
+    BOUGHT_NOW = "BOUGHT_NOW"
+    NO_SALE = "NO_SALE"
+    CANCELLED = "CANCELLED"
+
+
+class OrderStatus(str, Enum):
+    """Payment/fulfillment status of an order."""
+
+    PAID = "PAID"
+    FAILED = "FAILED"
+    CANCELLED = "CANCELLED"
+
+
+class OrderType(str, Enum):
+    """Origin type of an order."""
+
+    CART = "CART"
+    BUY_NOW = "BUY_NOW"
+    AUCTION_WIN = "AUCTION_WIN"
+
+
+class PaymentMethod(str, Enum):
+    """Supported mocked payment methods."""
+
+    MOCK_CARD = "MOCK_CARD"
+    MOCK_UPI = "MOCK_UPI"
+

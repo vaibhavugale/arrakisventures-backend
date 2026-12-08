@@ -88,3 +88,15 @@ async def require_super_admin(
         )
     return current_user
 
+
+async def require_buyer(
+    current_user: User = Depends(get_current_user),
+) -> User:
+    """Ensure the authenticated user has the BUYER role."""
+    if current_user.role != UserRole.BUYER:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only BUYER accounts can perform this action.",
+        )
+    return current_user
+

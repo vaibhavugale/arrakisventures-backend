@@ -3,6 +3,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 import uuid
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
@@ -21,10 +22,17 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 from sqlmodel import Field, Relationship, SQLModel
 
-from app.enums.marketplace import EmbeddingStatus, ListingType, ProductStatus
+from app.core.config import settings
+from app.enums.marketplace import (
+    AuctionStatus,
+    EmbeddingStatus,
+    ListingType,
+    ProductStatus,
+)
 from app.models.base import utc_now
 
 if TYPE_CHECKING:
+    from app.models.bid import Bid
     from app.models.category import Category
     from app.models.ingestion_job import IngestionJob
     from app.models.product_embedding import ProductEmbedding
@@ -70,6 +78,20 @@ class Product(SQLModel, table=True):
             name="ck_products_auction_price_relationships",
         ),
         CheckConstraint(
+            "("
+            "listing_type = 'FIXED_PRICE' "
+            "AND auction_start_time IS NULL "
+            "AND auction_end_time IS NULL"
+            ") OR ("
+            "listing_type IN ('AUCTION', 'AUCTION_WITH_BUY_NOW') "
+            "AND auction_start_time IS NOT NULL "
+            "AND auction_end_time IS NOT NULL "
+            "AND auction_end_time > auction_start_time "
+            "AND stock IN (0, 1)"
+            ")",
+            name="ck_products_auction_window_and_stock",
+        ),
+        CheckConstraint(
             "embedding_version >= 1",
             name="ck_products_embedding_version_positive",
         ),
@@ -81,11 +103,20 @@ class Product(SQLModel, table=True):
             "is_deleted",
         ),
         Index("ix_products_listing_type", "listing_type"),
+        Index("ix_products_auction_status_end_time", "auction_status", "auction_end_time"),
         Index("ix_products_embedding_status", "embedding_status"),
+        Index("ix_products_next_retry_at", "next_retry_at"),
         Index(
             "ix_products_specifications_gin",
             "specifications",
             postgresql_using="gin",
+        ),
+        Index(
+            "ix_products_embedding_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_with={"m": 16, "ef_construction": 64},
+            postgresql_ops={"embedding": "vector_cosine_ops"},
         ),
     )
 
@@ -142,6 +173,43 @@ class Product(SQLModel, table=True):
         default=None,
         sa_column=Column(Numeric(12, 2), nullable=True),
     )
+    auction_start_time: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    auction_end_time: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True, index=True),
+    )
+    auction_status: AuctionStatus | None = Field(
+        default=None,
+        sa_column=Column(SAEnum(AuctionStatus, name="auction_status"), nullable=True),
+    )
+    highest_bid: Decimal | None = Field(
+        default=None,
+        sa_column=Column(Numeric(12, 2), nullable=True),
+    )
+    highest_bidder_id: uuid.UUID | None = Field(
+        default=None,
+        sa_column=Column(
+            PG_UUID(as_uuid=True),
+            ForeignKey("users.id", ondelete="SET NULL"),
+            nullable=True,
+        ),
+    )
+    winner_id: uuid.UUID | None = Field(
+        default=None,
+        sa_column=Column(
+            PG_UUID(as_uuid=True),
+            ForeignKey("users.id", ondelete="SET NULL"),
+            nullable=True,
+            index=True,
+        ),
+    )
+    is_paid: bool = Field(
+        default=False,
+        sa_column=Column(Boolean, nullable=False, server_default=text("false")),
+    )
     stock: int = Field(
         default=0,
         sa_column=Column(Integer, nullable=False, server_default=text("0")),
@@ -170,6 +238,22 @@ class Product(SQLModel, table=True):
             server_default=text("'PENDING'"),
         ),
     )
+    embedding_attempts: int = Field(
+        default=0,
+        sa_column=Column(Integer, nullable=False, server_default=text("0")),
+    )
+    next_retry_at: datetime | None = Field(
+        default_factory=utc_now,
+        sa_column=Column(
+            DateTime(timezone=True),
+            nullable=True,
+            server_default=text("now()"),
+        ),
+    )
+    embedding_error: str | None = Field(
+        default=None,
+        sa_column=Column(Text, nullable=True),
+    )
     embedding_version: int = Field(
         default=1,
         sa_column=Column(Integer, nullable=False, server_default=text("1")),
@@ -177,6 +261,13 @@ class Product(SQLModel, table=True):
     embedding_updated_at: datetime | None = Field(
         default=None,
         sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    embedding: list[float] | None = Field(
+        default=None,
+        sa_column=Column(
+            Vector(settings.PRODUCT_EMBEDDING_DIMENSIONS),
+            nullable=True,
+        ),
     )
     is_deleted: bool = Field(
         default=False,
@@ -200,8 +291,18 @@ class Product(SQLModel, table=True):
         ),
     )
 
-    seller: "User" = Relationship(back_populates="products")
+    seller: "User" = Relationship(
+        back_populates="products",
+        sa_relationship_kwargs={"foreign_keys": "[Product.seller_id]"},
+    )
     category: "Category" = Relationship(back_populates="products")
+    bids: list["Bid"] = Relationship(
+        back_populates="product",
+        sa_relationship_kwargs={
+            "cascade": "all, delete-orphan",
+            "passive_deletes": True,
+        },
+    )
     images: list["ProductImage"] = Relationship(
         back_populates="product",
         sa_relationship_kwargs={

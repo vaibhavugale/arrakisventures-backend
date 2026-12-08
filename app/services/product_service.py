@@ -1,15 +1,20 @@
 import math
 import uuid
 
-from fastapi import HTTPException, status
+from fastapi import BackgroundTasks, HTTPException, status
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.enums.marketplace import (
+    AuctionStatus,
     EmbeddingStatus,
+    IngestionOperation,
+    IngestionStatus,
     ListingType,
     ProductStatus,
     UserRole,
 )
+from app.models.base import utc_now
+from app.models.ingestion_job import IngestionJob
 from app.models.product import Product
 from app.models.product_image import ProductImage
 from app.models.user import User
@@ -22,8 +27,10 @@ from app.schemas.product import (
     ProductResponse,
     ProductSortBy,
     ProductUpdate,
+    validate_auction_window_and_stock,
     validate_listing_pricing,
 )
+from app.services.ai_provider import AIProvider
 
 PRICING_FIELDS = (
     "price",
@@ -49,6 +56,9 @@ class ProductService:
         session: AsyncSession,
         current_user: User,
         payload: ProductCreate,
+        *,
+        background_tasks: BackgroundTasks | None = None,
+        ai_provider: AIProvider | None = None,
     ) -> ProductResponse:
         """Create a new DRAFT product owned by the authenticated user."""
         category = await self._repository.get_category_by_id(session, payload.category_id)
@@ -68,10 +78,21 @@ class ProductService:
             starting_price=payload.starting_price,
             buy_now_price=payload.buy_now_price,
             min_bid_increment=payload.min_bid_increment,
+            auction_start_time=payload.auction_start_time,
+            auction_end_time=payload.auction_end_time,
+            auction_status=(
+                AuctionStatus.ACTIVE
+                if payload.listing_type != ListingType.FIXED_PRICE
+                else None
+            ),
+            is_paid=False,
             stock=payload.stock,
             specifications=payload.specifications,
             status=ProductStatus.DRAFT,
             embedding_status=EmbeddingStatus.PENDING,
+            embedding_attempts=0,
+            next_retry_at=utc_now(),
+            embedding_error=None,
         )
         images = [
             ProductImage(
@@ -93,6 +114,14 @@ class ProductService:
             images,
             attached_images=attached_images,
         )
+        session.add(
+            IngestionJob(
+                product_id=created.id,
+                operation=IngestionOperation.CREATE,
+                status=IngestionStatus.PENDING,
+            )
+        )
+        await session.commit()
         return ProductResponse.model_validate(created)
 
     async def list_products(
@@ -165,6 +194,9 @@ class ProductService:
         current_user: User,
         product_id: uuid.UUID,
         payload: ProductUpdate,
+        *,
+        background_tasks: BackgroundTasks | None = None,
+        ai_provider: AIProvider | None = None,
     ) -> ProductResponse:
         """Update an existing non-deleted product after ownership and pricing checks."""
         product = await self._repository.get_product_by_id(session, product_id)
@@ -214,6 +246,27 @@ class ProductService:
             else:
                 effective_pricing[field_name] = getattr(product, field_name)
 
+        effective_start_time = (
+            payload.auction_start_time
+            if "auction_start_time" in payload.model_fields_set
+            else (None if listing_type_changed else product.auction_start_time)
+        )
+        effective_end_time = (
+            payload.auction_end_time
+            if "auction_end_time" in payload.model_fields_set
+            else (None if listing_type_changed else product.auction_end_time)
+        )
+        effective_stock = (
+            payload.stock
+            if "stock" in payload.model_fields_set and payload.stock is not None
+            else (
+                1
+                if listing_type_changed
+                and effective_listing_type != ListingType.FIXED_PRICE
+                else product.stock
+            )
+        )
+
         try:
             validate_listing_pricing(
                 listing_type=effective_listing_type,
@@ -222,11 +275,37 @@ class ProductService:
                 buy_now_price=effective_pricing["buy_now_price"],
                 min_bid_increment=effective_pricing["min_bid_increment"],
             )
+            validate_auction_window_and_stock(
+                listing_type=effective_listing_type,
+                stock=effective_stock,
+                auction_start_time=effective_start_time,
+                auction_end_time=effective_end_time,
+                enforce_active_stock_one=(
+                    effective_listing_type != ListingType.FIXED_PRICE
+                    and (product.auction_status in (None, AuctionStatus.ACTIVE))
+                ),
+            )
         except ValueError as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=str(exc),
             ) from exc
+
+        embedding_relevant_changed = (
+            ("title" in payload.model_fields_set and payload.title != product.title)
+            or (
+                "description" in payload.model_fields_set
+                and payload.description != product.description
+            )
+            or (
+                "category_id" in payload.model_fields_set
+                and payload.category_id != product.category_id
+            )
+            or (
+                "specifications" in payload.model_fields_set
+                and payload.specifications != product.specifications
+            )
+        )
 
         for field_name in (
             "title",
@@ -243,6 +322,20 @@ class ProductService:
         for field_name, value in effective_pricing.items():
             setattr(product, field_name, value)
 
+        product.auction_start_time = effective_start_time
+        product.auction_end_time = effective_end_time
+        product.stock = effective_stock
+        if effective_listing_type == ListingType.FIXED_PRICE:
+            product.auction_status = None
+        elif product.auction_status is None:
+            product.auction_status = AuctionStatus.ACTIVE
+
+        if embedding_relevant_changed:
+            product.embedding_status = EmbeddingStatus.PENDING
+            product.embedding_attempts = 0
+            product.next_retry_at = utc_now()
+            product.embedding_error = None
+
         attached_images: list[ProductImage] | None = None
         if payload.image_ids is not None:
             attached_images = await self._resolve_images_for_attachment(
@@ -257,6 +350,15 @@ class ProductService:
             payload.images,
             attached_images=attached_images,
         )
+        if embedding_relevant_changed:
+            session.add(
+                IngestionJob(
+                    product_id=updated.id,
+                    operation=IngestionOperation.UPDATE,
+                    status=IngestionStatus.PENDING,
+                )
+            )
+            await session.commit()
         return ProductResponse.model_validate(updated)
 
     async def delete_product(
@@ -276,6 +378,14 @@ class ProductService:
         self._ensure_can_manage(product, current_user)
 
         deleted = await self._repository.soft_delete_product(session, product)
+        session.add(
+            IngestionJob(
+                product_id=deleted.id,
+                operation=IngestionOperation.DELETE,
+                status=IngestionStatus.PENDING,
+            )
+        )
+        await session.commit()
         return ProductDeleteResponse(
             message="Product deleted successfully.",
             id=deleted.id,

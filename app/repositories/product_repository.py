@@ -157,7 +157,11 @@ class ProductRepository:
                 ),
                 else_=1,
             )
-            order_clauses = (is_auction_rank.asc(), Product.created_at.asc(), Product.id.asc())
+            order_clauses = (
+                is_auction_rank.asc(),
+                Product.auction_end_time.asc().nulls_last(),  # type: ignore[union-attr]
+                Product.created_at.asc(),
+            )
         else:
             order_clauses = (Product.created_at.desc(), Product.id.desc())
 
@@ -269,3 +273,53 @@ class ProductRepository:
         except Exception:
             await session.rollback()
             raise
+
+    async def get_similar_by_embedding(
+        self,
+        session: AsyncSession,
+        *,
+        target_product: Product,
+        limit: int,
+    ) -> list[Product]:
+        """Return ACTIVE non-deleted products ranked by pgvector cosine similarity."""
+        if target_product.embedding is None:
+            return []
+
+        distance_expr = Product.embedding.cosine_distance(target_product.embedding)  # type: ignore[union-attr]
+        stmt = (
+            select(Product)
+            .where(
+                Product.id != target_product.id,
+                Product.is_deleted.is_(False),  # type: ignore[attr-defined]
+                Product.status == ProductStatus.ACTIVE,
+                Product.embedding.is_not(None),  # type: ignore[union-attr]
+            )
+            .options(selectinload(Product.images))
+            .execution_options(populate_existing=True)
+            .order_by(distance_expr.asc(), Product.created_at.desc())
+            .limit(limit)
+        )
+        return list((await session.exec(stmt)).all())
+
+    async def get_fallback_by_category(
+        self,
+        session: AsyncSession,
+        *,
+        target_product: Product,
+        limit: int,
+    ) -> list[Product]:
+        """Return newest ACTIVE non-deleted products in the same category."""
+        stmt = (
+            select(Product)
+            .where(
+                Product.id != target_product.id,
+                Product.is_deleted.is_(False),  # type: ignore[attr-defined]
+                Product.status == ProductStatus.ACTIVE,
+                Product.category_id == target_product.category_id,
+            )
+            .options(selectinload(Product.images))
+            .execution_options(populate_existing=True)
+            .order_by(Product.created_at.desc(), Product.id.desc())
+            .limit(limit)
+        )
+        return list((await session.exec(stmt)).all())
